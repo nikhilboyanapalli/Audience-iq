@@ -136,8 +136,8 @@ function renderMessageContent(content:string){
   if(!line){flushBullets(idx);return;}
   if(line.startsWith('- ')||line.startsWith('* ')){bullets.push(line.slice(2));return;}
   flushBullets(idx);
-  if(/^#{1,3}\s+/.test(line)){
-   blocks.push(<h4 className="chat-h" key={idx}>{renderInline(line.replace(/^#{1,3}\s+/,''))}</h4>);
+  if(/^#{1,6}\s+/.test(line)){
+   blocks.push(<h4 className="chat-h" key={idx}>{renderInline(line.replace(/^#{1,6}\s+/,''))}</h4>);
   }else{
    blocks.push(<p key={idx}>{renderInline(line)}</p>);
   }

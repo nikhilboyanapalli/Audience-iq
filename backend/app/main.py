@@ -140,7 +140,7 @@ async def upload_posts(brand_id: str, file: UploadFile = File(...), force: bool 
                   (pid,brand_id,posted_at,row.get("platform","Instagram"),row["format"].strip(),row["topic"].strip(),row.get("caption",""),*values,"imported"))
                 inserted+=1
             except Exception as e: raise HTTPException(400,f"Invalid CSV row {i+2}: {e}")
-    memory.retain(brand_id,f"Imported {inserted} post records from {file.filename}.","data_ingestion",f"CSV import: {file.filename}",.95)
+    await memory.aretain(brand_id,f"Imported {inserted} post records from {file.filename}.","data_ingestion",f"CSV import: {file.filename}",.95)
     record_import(brand_id, "posts", file.filename, _digest)
     return {"inserted":inserted,"source":"imported"}
 
@@ -166,7 +166,7 @@ async def upload_comments(brand_id: str, file: UploadFile = File(...), force: bo
             if not comment or not topic: raise HTTPException(400,"comment and topic cannot be empty")
             if len(comment) > 2000: raise HTTPException(400,"comments must be 2,000 characters or fewer")
             c.execute("INSERT INTO audience_comments(brand_id,comment,sentiment,topic,source) VALUES(?,?,?,?,?)",(brand_id,comment,sentiment,topic,"imported"))
-    memory.retain(brand_id,f"Imported {len(rows)} audience comments. Topics: {', '.join(sorted(set(r['topic'] for r in rows)))}.","audience_feedback",f"CSV import: {file.filename}",.85)
+    await memory.aretain(brand_id,f"Imported {len(rows)} audience comments. Topics: {', '.join(sorted(set(r['topic'] for r in rows)))}.","audience_feedback",f"CSV import: {file.filename}",.85)
     record_import(brand_id, "comments", file.filename, _digest)
     return {"inserted":len(rows),"source":"imported"}
 
@@ -216,7 +216,7 @@ async def upload_raw_comments(brand_id: str, file: UploadFile = File(...), force
                 c.execute("INSERT INTO audience_comments(brand_id,post_id,comment,sentiment,topic,source) VALUES(?,?,?,?,?,?)",
                           (brand_id, post_id, comment, sentiment, topic, f"raw-import:{method}"))
     topics = sorted(set(x[2] for x in classified))
-    memory.retain(brand_id, f"Imported and classified {len(classified)} raw customer comments. Recurring topics in this batch: {', '.join(topics)}.",
+    await memory.aretain(brand_id, f"Imported and classified {len(classified)} raw customer comments. Recurring topics in this batch: {', '.join(topics)}.",
                   "audience_signal", f"Source file: {file.filename}; classification methods: {', '.join(sorted(set(x[5] for x in classified)))}", .65)
     record_import(brand_id, "raw-comments", file.filename, _digest)
     return {"inserted": len(classified), "topics": topics, "classification_methods": sorted(set(x[5] for x in classified)), "review_note": "Automated sentiment/topic labels are provisional. Review examples before treating them as business facts."}
@@ -289,7 +289,7 @@ async def upload_competitors(brand_id: str, file: UploadFile = File(...), force:
                     raise HTTPException(400, f"Invalid competitor CSV row {index + 2}: {exc}")
     except UnicodeDecodeError:
         raise HTTPException(400, "CSV must be UTF-8 encoded")
-    memory.retain(brand_id, f"Imported {len(rows)} competitor benchmark posts from {file.filename}.", "competitor_benchmark", f"User-provided competitor CSV: {file.filename}", .9)
+    await memory.aretain(brand_id, f"Imported {len(rows)} competitor benchmark posts from {file.filename}.", "competitor_benchmark", f"User-provided competitor CSV: {file.filename}", .9)
     record_import(brand_id, "competitors", file.filename, _digest)
     return {"inserted": len(rows), "source": "imported", "note": "Competitor data is user-provided and is not independently verified."}
 
@@ -339,8 +339,8 @@ def offline_answer(data, recalled, question, reflection=""):
 async def chat(req: ChatRequest):
     data=dashboard_data(req.brand_id)
     if not data: raise HTTPException(404,"Brand not found")
-    recalled=memory.recall(req.brand_id,req.message,10)
-    reflection=memory.reflect(req.brand_id,req.message) if (recalled["items"] or memory.mode == "hindsight") else "No accumulated memory yet."
+    recalled=await memory.arecall(req.brand_id,req.message,10)
+    reflection=await memory.areflect(req.brand_id,req.message) if (recalled["items"] or memory.mode == "hindsight") else "No accumulated memory yet."
     voice_context=customer_voice(req.brand_id)
     with db() as c:
         recent_campaigns=[dict(r) for r in c.execute("SELECT * FROM campaigns WHERE brand_id=? ORDER BY start_date DESC LIMIT 5", (req.brand_id,)).fetchall()]
