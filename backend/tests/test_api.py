@@ -167,7 +167,8 @@ class AudienceIQApiTests(unittest.TestCase):
         self.assertGreater(review.json()["during"]["posts"], 0)
         self.assertIn("limitations", review.json())
         listing = self.client.get("/api/campaigns/hyderabad-bites").json()
-        self.assertEqual(listing["count"], 1)
+        self.assertGreaterEqual(listing["count"], 1)
+        self.assertTrue(any(item["id"] == campaign_id for item in listing["items"]))
         memories = self.client.get("/api/memories/hyderabad-bites").json()["items"]
         self.assertTrue(any(item["kind"] == "campaign_outcome" for item in memories))
 

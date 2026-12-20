@@ -54,3 +54,15 @@ def seed_if_empty():
             for text, sentiment, topic in comments[brand_id]:
                 for _ in range(7):
                     c.execute("INSERT INTO audience_comments(brand_id,comment,sentiment,topic,source) VALUES(?,?,?,?,?)", (brand_id, text, sentiment, topic, "synthetic"))
+        c.execute(
+            "INSERT INTO campaigns(brand_id,name,goal,start_date,end_date,notes,status) VALUES(?,?,?,?,?,?,?)",
+            (
+                "hyderabad-bites",
+                "Evening Reels & Local Guides Sprint",
+                "Increase saves and shares with behind-the-scenes Reels and budget guides",
+                (today - timedelta(days=14)).isoformat(),
+                (today - timedelta(days=7)).isoformat(),
+                "Seeded 7-day campaign window ready for before/after autopsy comparison.",
+                "planned",
+            ),
+        )

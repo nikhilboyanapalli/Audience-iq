@@ -2,7 +2,7 @@
 
 **Brand intelligence that remembers.** Audience IQ helps small restaurants and food businesses turn social post performance and customer comments into persistent brand knowledge, evidence-backed marketing decisions, and a campaign learning loop.
 
-**Live demo:** https://audience-iq-web-production.up.railway.app/
+**Live demo:** https://audience-iq-web-production-609b0b47.up.railway.app/
 *(Demo data is synthetic. The free-tier backend may take a few seconds to wake up.)*
 
 ---
