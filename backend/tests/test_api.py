@@ -178,6 +178,14 @@ class AudienceIQApiTests(unittest.TestCase):
         })
         self.assertEqual(result.status_code, 400)
 
+    def test_health_version_and_clean_autopsy_evidence(self):
+        health = self.client.get("/api/health").json()
+        self.assertEqual(health["version"], "3.1.0")
+        memories = self.client.get("/api/memories/hyderabad-bites").json()["items"]
+        for item in memories:
+            self.assertNotIn("['", item.get("evidence", ""))
+            self.assertNotIn("']", item.get("evidence", ""))
+
 
 if __name__ == "__main__":
     unittest.main()

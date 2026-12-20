@@ -1,5 +1,5 @@
 import os
-import csv, io, json, hashlib
+import csv, io, json, hashlib, logging
 from datetime import datetime, timedelta, date
 from importlib.util import find_spec
 from typing import Optional
@@ -61,7 +61,7 @@ class BrandRequest(BaseModel):
 @app.get("/api/health")
 def health():
     memory_mode = memory.check_connection()
-    return {"status":"ok","version":"3.0.0","memory_mode":memory_mode,"groq_configured":bool(GROQ_API_KEY),"band_bridge_configured":bool(BAND_WEBHOOK_URL),"band_sdk_available":find_spec("band") is not None,"capabilities":{"customer_voice":True,"raw_comment_import":True,"campaign_autopsy":True,"typed_feedback":True,"meta_graph_api_connected":False}}
+    return {"status":"ok","version":"3.1.0","memory_mode":memory_mode,"groq_configured":bool(GROQ_API_KEY),"llm_configured":bool(GROQ_API_KEY),"band_bridge_configured":bool(BAND_WEBHOOK_URL),"band_sdk_available":find_spec("band") is not None,"capabilities":{"customer_voice":True,"raw_comment_import":True,"campaign_autopsy":True,"typed_feedback":True,"meta_graph_api_connected":False}}
 
 @app.get("/api/brands")
 def brands():
@@ -118,8 +118,8 @@ def learn(brand_id: str):
 async def upload_posts(brand_id: str, file: UploadFile = File(...), force: bool = False):
     if not file.filename.lower().endswith(".csv"): raise HTTPException(400,"Upload a CSV file")
     raw_bytes = await file.read()
-    _digest = dup_guard(brand_id, "posts", raw_bytes, force)
     if len(raw_bytes) > 5_000_000: raise HTTPException(413, "CSV exceeds the 5 MB upload limit")
+    _digest = dup_guard(brand_id, "posts", raw_bytes, force)
     try: raw = raw_bytes.decode("utf-8-sig")
     except UnicodeDecodeError: raise HTTPException(400, "CSV must be UTF-8 encoded")
     reader=csv.DictReader(io.StringIO(raw))
@@ -148,8 +148,8 @@ async def upload_posts(brand_id: str, file: UploadFile = File(...), force: bool 
 async def upload_comments(brand_id: str, file: UploadFile = File(...), force: bool = False):
     if not file.filename.lower().endswith(".csv"): raise HTTPException(400,"Upload a CSV file")
     raw_bytes = await file.read()
-    _digest = dup_guard(brand_id, "comments", raw_bytes, force)
     if len(raw_bytes) > 5_000_000: raise HTTPException(413, "CSV exceeds the 5 MB upload limit")
+    _digest = dup_guard(brand_id, "comments", raw_bytes, force)
     try: raw = raw_bytes.decode("utf-8-sig")
     except UnicodeDecodeError: raise HTTPException(400, "CSV must be UTF-8 encoded")
     reader=csv.DictReader(io.StringIO(raw))
@@ -176,9 +176,9 @@ async def upload_raw_comments(brand_id: str, file: UploadFile = File(...), force
     if not file.filename.lower().endswith(".csv"):
         raise HTTPException(400, "Upload a CSV file")
     raw_bytes = await file.read()
-    _digest = dup_guard(brand_id, "raw-comments", raw_bytes, force)
     if len(raw_bytes) > 5_000_000:
         raise HTTPException(413, "CSV exceeds the 5 MB upload limit")
+    _digest = dup_guard(brand_id, "raw-comments", raw_bytes, force)
     try:
         reader = csv.DictReader(io.StringIO(raw_bytes.decode("utf-8-sig")))
     except UnicodeDecodeError:
@@ -194,11 +194,14 @@ async def upload_raw_comments(brand_id: str, file: UploadFile = File(...), force
         if not c.execute("SELECT 1 FROM brands WHERE id=?", (brand_id,)).fetchone():
             raise HTTPException(404, "Brand not found")
     classified = []
+    use_llm = bool(GROQ_API_KEY)
     for index, row in enumerate(rows):
         comment = (row.get("comment") or "").strip()
         if not comment or len(comment) > 2000:
             raise HTTPException(400, f"Invalid comment at row {index + 2}: text must be 1–2,000 characters")
-        sentiment, topic, method = await classify_raw_comment(comment)
+        sentiment, topic, method, llm_ok = await classify_raw_comment(comment, use_llm=use_llm)
+        if use_llm and not llm_ok:
+            use_llm = False
         classified.append((comment, sentiment, topic, row.get("post_id") or None, row.get("created_at") or None, method))
     with db() as c:
         for comment, sentiment, topic, post_id, created_at, method in classified:
@@ -218,8 +221,8 @@ async def upload_raw_comments(brand_id: str, file: UploadFile = File(...), force
     record_import(brand_id, "raw-comments", file.filename, _digest)
     return {"inserted": len(classified), "topics": topics, "classification_methods": sorted(set(x[5] for x in classified)), "review_note": "Automated sentiment/topic labels are provisional. Review examples before treating them as business facts."}
 
-async def classify_raw_comment(comment: str):
-    if GROQ_API_KEY:
+async def classify_raw_comment(comment: str, use_llm: bool = True):
+    if use_llm and GROQ_API_KEY:
         try:
             prompt = ("Classify this customer comment for a restaurant brand. Return ONLY valid JSON with "
                       "sentiment (positive|neutral|negative) and topic (short 1-4 word category). "
@@ -230,9 +233,12 @@ async def classify_raw_comment(comment: str):
             topic = str(parsed.get("topic", "General feedback")).strip()[:80] or "General feedback"
             if sentiment not in {"positive", "neutral", "negative"}:
                 sentiment = "neutral"
-            return sentiment, topic, "groq"
-        except Exception:
-            pass
+            return sentiment, topic, "groq", True
+        except Exception as exc:
+            logging.warning("LLM raw comment classification failed; falling back to keyword heuristic: %s", type(exc).__name__)
+            llm_ok = False
+    else:
+        llm_ok = False
     text = comment.lower()
     positive = {"love", "great", "excellent", "amazing", "delicious", "thank", "awesome", "best", "friendly", "fresh"}
     negative = {"bad", "poor", "slow", "wait", "expensive", "overpriced", "cold", "rude", "disappointed", "wrong", "late"}
@@ -245,7 +251,7 @@ async def classify_raw_comment(comment: str):
         "quality and taste": ["taste", "delicious", "cold", "fresh", "quality"],
     }
     topic = next((name for name, words in topic_map.items() if any(word in text for word in words)), "General feedback")
-    return sentiment, topic, "keyword-heuristic"
+    return sentiment, topic, "keyword-heuristic", llm_ok
 
 @app.post("/api/upload/competitors")
 async def upload_competitors(brand_id: str, file: UploadFile = File(...), force: bool = False):
@@ -253,9 +259,9 @@ async def upload_competitors(brand_id: str, file: UploadFile = File(...), force:
         raise HTTPException(400, "Upload a CSV file")
     try:
         raw_bytes = await file.read()
-        _digest = dup_guard(brand_id, "competitors", raw_bytes, force)
         if len(raw_bytes) > 5_000_000:
             raise HTTPException(413, "CSV exceeds the 5 MB upload limit")
+        _digest = dup_guard(brand_id, "competitors", raw_bytes, force)
         reader = csv.DictReader(io.StringIO(raw_bytes.decode("utf-8-sig")))
         required = {"competitor", "posted_at", "format", "topic", "impressions", "engagements"}
         if not reader.fieldnames or not required.issubset(set(reader.fieldnames)):
@@ -345,8 +351,13 @@ async def chat(req: ChatRequest):
     prompt=f"CURRENT DATE\n{date.today().isoformat()}\nTreat any temporary constraint whose expiry is before the current date as expired and do not use it as a current rule.\n\nBRAND PROFILE\n{json.dumps(data['brand'])}\n\nCOMPUTED ANALYTICS\n{json.dumps(data['summary'])}\nFormats: {json.dumps(data['formats'])}\nTopics: {json.dumps(data['topics'])}\nHours: {json.dumps(data['hours'])}\nAudience themes: {json.dumps(data['sentiment_topics'])}\nCustomer voice opportunities: {json.dumps(voice_context.get('opportunities', []))}\nRepresentative comment examples (treat as qualitative, not a survey): {json.dumps([x for t in voice_context.get('themes', []) for x in t.get('examples', [])][:12])}\nRecent campaign reviews: {json.dumps(recent_campaigns)}\nHuman feedback and constraints: {json.dumps(voice_context.get('human_feedback', []))}\n\nRECALLED MEMORY (LOCAL MIRROR)\n{json.dumps(recalled['items'])}\n\nHINDSIGHT RECALL RESULTS\n{recalled.get('hindsight_result', '')}\n\nHINDSIGHT REFLECTION\n{reflection}\n\nUSER QUESTION\n{req.message}\n\nProvide a concise, specific strategy with evidence, limitations and one next experiment."
     answer=None; mode="offline"
     if GROQ_API_KEY:
-        try: answer=await ask_groq(prompt); mode="groq"
-        except Exception as e: answer=f"Groq request failed ({str(e)[:180]}).\n\n"+offline_answer(data,recalled,req.message,reflection)
+        try:
+            answer=await ask_groq(prompt)
+            mode="groq"
+        except Exception as e:
+            logging.warning("LLM chat request failed (%s); falling back to offline strategist.", type(e).__name__)
+            mode="offline-fallback"
+            answer="*Live LLM provider was unavailable; showing the evidence-grounded offline strategist analysis.*\n\n"+offline_answer(data,recalled,req.message,reflection)
     if not answer: answer=offline_answer(data,recalled,req.message,reflection)
     with db() as c:
         c.execute("INSERT INTO conversations(brand_id,role,content) VALUES(?,?,?)",(req.brand_id,"user",req.message))
@@ -472,7 +483,7 @@ def campaign_autopsy(campaign_id: int):
         c.execute("INSERT INTO campaign_reviews(campaign_id,brand_id,summary_json) VALUES(?,?,?)", (campaign_id, campaign["brand_id"], json.dumps(review)))
         c.execute("UPDATE campaigns SET status='reviewed' WHERE id=?", (campaign_id,))
     memory.retain(campaign["brand_id"], f"Campaign autopsy: {campaign['name']}. During-window average engagement was {during['avg_engagement_rate']}% across {during['posts']} posts; baseline was {baseline['avg_engagement_rate']}% across {baseline['posts']} posts. Difference: {delta if delta is not None else 'not calculable'}. Customer themes: {', '.join(x['topic'] for x in review['audience_themes'][:5]) or 'none available'}.",
-                  "campaign_outcome", f"Computed from posts dated {campaign['start_date']} to {campaign['end_date']}; baseline {baseline_start.isoformat()} to {(start - timedelta(days=1)).isoformat()}. Review limitations: {review['limitations']}", .7 if during["posts"] >= 5 else .5)
+                  "campaign_outcome", f"Computed from posts dated {campaign['start_date']} to {campaign['end_date']}; baseline {baseline_start.isoformat()} to {(start - timedelta(days=1)).isoformat()}. Review limitations: {' '.join(review['limitations'])}", .7 if during["posts"] >= 5 else .5)
     return review
 
 
