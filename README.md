@@ -163,7 +163,7 @@ DATABASE_PATH=./data/audience_iq.db
 **Using Google Gemini instead of Groq** (the variable names stay the same, since both are OpenAI-compatible):
 ```dotenv
 GROQ_API_KEY=<your Gemini key>
-GROQ_MODEL=gemini-2.5-flash
+GROQ_MODEL=gemini-3.5-flash-lite
 GROQ_BASE_URL=https://generativelanguage.googleapis.com/v1beta/openai
 ```
 
@@ -183,7 +183,7 @@ The live demo runs on Railway as two services.
 ```bash
 railway init -n audience-iq-api
 railway up --detach
-railway variables --set "GROQ_API_KEY=..." --set "GROQ_MODEL=gemini-2.5-flash" --set "GROQ_BASE_URL=https://generativelanguage.googleapis.com/v1beta/openai"
+railway variables --set "GROQ_API_KEY=..." --set "GROQ_MODEL=gemini-3.5-flash-lite" --set "GROQ_BASE_URL=https://generativelanguage.googleapis.com/v1beta/openai"
 railway domain
 ```
 

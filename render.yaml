@@ -10,7 +10,7 @@ services:
       - key: GROQ_API_KEY
         sync: false
       - key: GROQ_MODEL
-        value: gemini-2.5-flash
+        value: gemini-3.5-flash-lite
       - key: GROQ_BASE_URL
         value: https://generativelanguage.googleapis.com/v1beta/openai
       - key: CORS_ORIGINS
