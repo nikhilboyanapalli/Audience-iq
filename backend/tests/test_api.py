@@ -186,6 +186,32 @@ class AudienceIQApiTests(unittest.TestCase):
             self.assertNotIn("['", item.get("evidence", ""))
             self.assertNotIn("']", item.get("evidence", ""))
 
+    def test_hindsight_adapter_idempotent_retain_recall_reflect(self):
+        from types import SimpleNamespace
+        from unittest.mock import MagicMock
+        from app.memory import MemoryService
+
+        svc = MemoryService()
+        mock_client = MagicMock()
+        mock_client.recall.return_value = SimpleNamespace(results=[SimpleNamespace(text="Reel posts average 10.4%.")])
+        mock_client.reflect.return_value = SimpleNamespace(text="Focus on Reels with local food guides.")
+        svc.client = mock_client
+        svc.mode = "hindsight"
+
+        external = svc.retain("hyderabad-bites", "Reels lead engagement", "performance_observation", "Sample n=12", 0.9)
+        self.assertTrue(external)
+        retain_kwargs = mock_client.retain.call_args.kwargs
+        self.assertEqual(retain_kwargs["bank_id"], "audience_iq_hyderabad-bites")
+        self.assertEqual(retain_kwargs["update_mode"], "replace")
+        self.assertTrue(retain_kwargs["document_id"].startswith("performance_observation-"))
+
+        recalled = svc.recall("hyderabad-bites", "Reels engagement", 5)
+        self.assertEqual(recalled["mode"], "hindsight")
+        self.assertIn("Reel posts average 10.4%.", recalled["hindsight_result"])
+
+        reflected = svc.reflect("hyderabad-bites", "What should we post?")
+        self.assertEqual(reflected, "Focus on Reels with local food guides.")
+
 
 if __name__ == "__main__":
     unittest.main()
